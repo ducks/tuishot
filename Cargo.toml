@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/tuishot",
+    "crates/tuishot-derive",
+]
+
+[workspace.package]
+version = "20260415.0.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/ducks/tuishot"
+authors = ["Jake Goldsborough <@ducks>"]
+
+[workspace.dependencies]
+ratatui = "0.29"
+anyhow = "1.0"
+thiserror = "2.0"
+syn = { version = "2.0", features = ["full"] }
+quote = "1.0"
+proc-macro2 = "1.0"

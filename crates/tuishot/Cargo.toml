@@ -1,0 +1,22 @@
+[package]
+name = "tuishot"
+description = "Snapshot testing for Ratatui TUIs — capture canonical screens as SVG, keep docs in sync with reality."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "tuishot"
+path = "src/bin/tuishot.rs"
+
+[dependencies]
+ratatui = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+tuishot-derive = { path = "../tuishot-derive", version = "20260415.0.0" }
+
+[dev-dependencies]
+# For examples/tests that construct TUIs
+crossterm = "0.28"
