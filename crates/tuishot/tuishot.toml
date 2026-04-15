@@ -1,0 +1,6 @@
+# Config for the `minimal` example. Applies to any screen captured from this
+# crate — including the example and (future) tuishot's own self-captures.
+output = "examples/out"
+size = "60x10"
+background = "#0d1117"
+foreground = "#d0d0d0"

@@ -1,28 +1,20 @@
 //! The `Capture` trait and the check/update flow.
 //!
-//! Users implement `Capture::render` for their screen enum; the derive macro
-//! generates `capture_all`, `check_all`, and `update_all` on top of it.
+//! Users implement `Capture::render` for their screen enum (via the per-enum
+//! `{Name}Render` trait the derive emits). The derive generates `check_all`
+//! and `update_all` on top of [`run_all`] here.
 
 use ratatui::{buffer::Buffer, layout::Rect};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 
+use crate::config::{self, CaptureConfig, ConfigError};
 use crate::svg::buffer_to_svg;
 
-/// Implement this for your screen enum. The derive macro generates the
-/// surrounding machinery (variant iteration, file I/O, diffing).
-///
-/// `render` must be pure — given the same state it must produce the same
-/// buffer. Anything time-dependent, random, or env-dependent must be fed in
-/// via the enum itself.
+/// Implemented by any screen enum `#[derive(Tuishot)]` expands to.
 pub trait Capture {
-    /// Render this screen's canonical state into `buf`, confined to `area`.
     fn render(&self, buf: &mut Buffer, area: Rect);
-
-    /// The filename stem this screen saves under (from `#[tuishot(name = ...)]`).
     fn name(&self) -> &'static str;
-
-    /// Optional human-readable description (from `#[tuishot(description = ...)]`).
     fn description(&self) -> Option<&'static str> {
         None
     }
@@ -35,8 +27,8 @@ pub enum CaptureOutcome {
     Created,
     /// File matched what we would have written. No-op.
     Unchanged,
-    /// File existed but contents differed. In `update` mode the file was
-    /// overwritten; in `check` mode this is surfaced as an error.
+    /// File existed but contents differed. Written in update mode, surfaced
+    /// as an error in check mode.
     Drifted,
 }
 
@@ -49,16 +41,24 @@ pub enum CaptureError {
         source: std::io::Error,
     },
 
-    #[error("drift detected in {path} — run with --update to accept")]
-    Drift { path: String },
+    #[error("drift detected: {names}")]
+    Drift { names: String },
+
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+}
+
+/// Mode for `run_all`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Fail if any screen has drifted.
+    Check,
+    /// Overwrite on drift. Use for intentional updates.
+    Update,
 }
 
 /// Write `svg` to `path`, returning what happened.
-///
-/// - `check = true`: returns `Drifted` when contents differ (caller decides to
-///   fail). Still writes new files that don't exist yet.
-/// - `check = false`: overwrites on drift (update mode).
-pub fn write_svg(path: &Path, svg: &str, check: bool) -> Result<CaptureOutcome, CaptureError> {
+fn write_svg(path: &Path, svg: &str, check: bool) -> Result<CaptureOutcome, CaptureError> {
     let path_str = path.display().to_string();
     match std::fs::read_to_string(path) {
         Ok(existing) if existing == svg => Ok(CaptureOutcome::Unchanged),
@@ -90,18 +90,51 @@ pub fn write_svg(path: &Path, svg: &str, check: bool) -> Result<CaptureOutcome, 
     }
 }
 
-/// Capture a single screen to an SVG file. Used by the derive-generated code.
+/// Render + write a single screen. Low-level; most callers want `run_all`.
 pub fn capture_one<C: Capture>(
     screen: &C,
-    output_dir: &Path,
-    width: u16,
-    height: u16,
-    check: bool,
+    cfg: &CaptureConfig,
+    mode: Mode,
 ) -> Result<CaptureOutcome, CaptureError> {
-    let area = Rect::new(0, 0, width, height);
+    let area = Rect::new(0, 0, cfg.width, cfg.height);
     let mut buf = Buffer::empty(area);
     screen.render(&mut buf, area);
-    let svg = buffer_to_svg(&buf);
-    let path = output_dir.join(format!("{}.svg", screen.name()));
-    write_svg(&path, &svg, check)
+    let svg = buffer_to_svg(&buf, cfg);
+    let path = cfg.output_dir.join(format!("{}.svg", screen.name()));
+    write_svg(&path, &svg, matches!(mode, Mode::Check))
+}
+
+/// Resolve config + iterate every screen. The derive's generated
+/// `check_all`/`update_all` delegate here.
+///
+/// `manifest_dir` is the path to the crate root containing `tuishot.toml`
+/// (usually `env!("CARGO_MANIFEST_DIR")`). The `TUISHOT_UPDATE` env var
+/// upgrades `Mode::Check` to `Mode::Update` so the same test target drives
+/// both flows.
+pub fn run_all<C, I>(manifest_dir: &str, mode: Mode, screens: I) -> Result<(), CaptureError>
+where
+    C: Capture,
+    I: IntoIterator<Item = C>,
+{
+    let effective_mode = if std::env::var("TUISHOT_UPDATE").is_ok() {
+        Mode::Update
+    } else {
+        mode
+    };
+    let cfg = config::load_from_manifest_dir(&PathBuf::from(manifest_dir))?;
+
+    let mut drifted: Vec<String> = Vec::new();
+    for screen in screens {
+        let outcome = capture_one(&screen, &cfg, effective_mode)?;
+        if matches!(effective_mode, Mode::Check) && matches!(outcome, CaptureOutcome::Drifted) {
+            drifted.push(screen.name().to_string());
+        }
+    }
+
+    if !drifted.is_empty() {
+        return Err(CaptureError::Drift {
+            names: drifted.join(", "),
+        });
+    }
+    Ok(())
 }

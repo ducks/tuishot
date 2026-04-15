@@ -1,39 +1,50 @@
 //! Buffer → SVG conversion.
 //!
-//! First-cut renderer: monospace grid, each cell becomes an SVG `<text>` with
-//! optional `<rect>` background. Good enough for READMEs; we can add ligature,
-//! bold/italic, and theme support as the dogfood surfaces needs.
+//! Monospace grid: a single full-canvas background rect (from config), per-cell
+//! bg rects for any non-default cell, and one `<text>` per row containing
+//! `<tspan>` runs grouped by style. Text stays selectable in the rendered doc.
 
 use ratatui::{
     buffer::Buffer,
     style::{Color, Modifier},
 };
 
-const CELL_W: f32 = 8.4;
-const CELL_H: f32 = 17.0;
-const FONT_SIZE: f32 = 14.0;
+use crate::config::CaptureConfig;
+
+// Integer cell dimensions keep background rects flush (no sub-pixel gaps).
+const CELL_W: u32 = 8;
+const CELL_H: u32 = 17;
+const FONT_SIZE: u32 = 14;
 const FONT_FAMILY: &str = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
-/// Render a terminal `Buffer` to a standalone SVG string.
-pub fn buffer_to_svg(buf: &Buffer) -> String {
+/// Render a terminal `Buffer` to a standalone SVG string, honoring the
+/// visual settings in `cfg`.
+pub fn buffer_to_svg(buf: &Buffer, cfg: &CaptureConfig) -> String {
     let area = buf.area();
-    let w = area.width as f32 * CELL_W;
-    let h = area.height as f32 * CELL_H;
+    let w = area.width as u32 * CELL_W;
+    let h = area.height as u32 * CELL_H;
 
     let mut out = String::with_capacity((area.width as usize * area.height as usize) * 32);
     out.push_str(&format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="{FONT_FAMILY}" font-size="{FONT_SIZE}">"#
     ));
 
-    // Background layer: one rect per non-default-bg cell.
+    // Canvas background (from config). Skipped when `background` is None.
+    if let Some(bg) = &cfg.background {
+        out.push_str(&format!(
+            r#"<rect x="0" y="0" width="{w}" height="{h}" fill="{bg}"/>"#
+        ));
+    }
+
+    // Per-cell background rects for anything that isn't Reset.
     for y in 0..area.height {
         for x in 0..area.width {
             let cell = &buf[(x, y)];
-            if let Some(hex) = color_to_hex(cell.bg, false) {
+            if let Some(hex) = color_to_hex(cell.bg) {
                 out.push_str(&format!(
-                    r#"<rect x="{:.1}" y="{:.1}" width="{:.2}" height="{:.2}" fill="{}"/>"#,
-                    x as f32 * CELL_W,
-                    y as f32 * CELL_H,
+                    r#"<rect x="{}" y="{}" width="{}" height="{}" fill="{}"/>"#,
+                    x as u32 * CELL_W,
+                    y as u32 * CELL_H,
                     CELL_W,
                     CELL_H,
                     hex
@@ -42,18 +53,17 @@ pub fn buffer_to_svg(buf: &Buffer) -> String {
         }
     }
 
-    // Text layer: one <text> element per row, with <tspan>s for style runs.
-    // This keeps text selectable and the file size reasonable.
+    // Text layer.
     for y in 0..area.height {
+        let baseline = y as u32 * CELL_H + (FONT_SIZE * 13 / 16); // ~0.81 * CELL_H
         out.push_str(&format!(
-            r#"<text x="0" y="{:.1}" xml:space="preserve">"#,
-            (y as f32 + 0.8) * CELL_H
+            r#"<text x="0" y="{baseline}" xml:space="preserve">"#
         ));
 
         let mut x = 0u16;
         while x < area.width {
             let cell = &buf[(x, y)];
-            let fg = color_to_hex(cell.fg, true).unwrap_or_else(|| "#d0d0d0".to_string());
+            let fg = color_to_hex(cell.fg).unwrap_or_else(|| cfg.foreground.clone());
             let bold = cell.modifier.contains(Modifier::BOLD);
             let italic = cell.modifier.contains(Modifier::ITALIC);
             let underline = cell.modifier.contains(Modifier::UNDERLINED);
@@ -70,11 +80,7 @@ pub fn buffer_to_svg(buf: &Buffer) -> String {
                 x += 1;
             }
 
-            let mut attrs = format!(
-                r#"x="{:.1}" fill="{}""#,
-                start_x as f32 * CELL_W,
-                fg
-            );
+            let mut attrs = format!(r#"x="{}" fill="{}""#, start_x as u32 * CELL_W, fg);
             if bold {
                 attrs.push_str(r#" font-weight="bold""#);
             }
@@ -96,10 +102,10 @@ pub fn buffer_to_svg(buf: &Buffer) -> String {
 }
 
 /// Map a Ratatui `Color` to a CSS hex string. Returns `None` for `Reset`
-/// when `is_fg` is false (so default-bg cells produce no `<rect>`).
-fn color_to_hex(c: Color, is_fg: bool) -> Option<String> {
+/// (caller applies a fallback for fg, skips the cell bg).
+fn color_to_hex(c: Color) -> Option<String> {
     let rgb = match c {
-        Color::Reset => return if is_fg { None } else { None },
+        Color::Reset => return None,
         Color::Black => (0, 0, 0),
         Color::Red => (205, 49, 49),
         Color::Green => (13, 188, 121),

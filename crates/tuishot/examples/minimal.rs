@@ -11,7 +11,6 @@ use ratatui::{
 use tuishot::Tuishot;
 
 #[derive(Tuishot)]
-#[tuishot(output = "examples/out", size = "60x10")]
 enum Demo {
     #[tuishot(name = "hello", description = "Minimal hello world")]
     Hello,
