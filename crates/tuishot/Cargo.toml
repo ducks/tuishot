@@ -17,7 +17,7 @@ anyhow = { workspace = true }
 thiserror = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
-tuishot-derive = { path = "../tuishot-derive", version = "20260415.0.0" }
+tuishot-derive = { path = "../tuishot-derive", version = "20260416.0.0" }
 
 [dev-dependencies]
 # For examples/tests that construct TUIs

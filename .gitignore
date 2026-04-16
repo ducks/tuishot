@@ -1,6 +1,5 @@
 /target
 **/*.rs.bk
-Cargo.lock
 
 # Example / test output — regenerated on demand.
 crates/tuishot/examples/out/
