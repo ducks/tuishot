@@ -6,7 +6,7 @@ members = [
 ]
 
 [workspace.package]
-version = "20260415.0.0"
+version = "20260416.0.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/ducks/tuishot"
