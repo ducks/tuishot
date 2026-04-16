@@ -41,11 +41,15 @@ version-bump:
 	@echo "Updating Cargo.lock..."
 	@cargo check --quiet 2>/dev/null || true
 	@git add Cargo.toml crates/tuishot/Cargo.toml Cargo.lock
-	@git commit -m "chore: bump version to $(VERSION)"
+	@if git diff --cached --quiet; then \
+		echo "Version already at $(VERSION), no changes needed"; \
+	else \
+		git commit -m "chore: bump version to $(VERSION)"; \
+		echo "Commit created"; \
+	fi
 	@echo ""
 	@echo "Created branch release/v$(VERSION)"
 	@echo "Version bumped to $(VERSION)"
-	@echo "Commit created"
 
 # Merge to main, tag, push, and publish both crates to crates.io
 release: version-bump
